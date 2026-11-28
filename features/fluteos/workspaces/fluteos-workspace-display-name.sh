@@ -2,9 +2,17 @@
 # Resolves niri's raw workspace name through the workspaces registry; falls back to
 # the raw name when the workspace has no registry entry, and to "Workspace <idx>"
 # when niri reports no name at all.
+# Only workspace events are handled: window title updates (agent spinners) arrive
+# many times per second and would otherwise fork niri+jq on every one.
 OUTPUT="$WAYBAR_OUTPUT_NAME"
+last=""
 
-"$NIRI" msg event-stream | while read -r _line; do
+"$NIRI" msg --json event-stream | while read -r line; do
+  case "$line" in
+    '{"WorkspacesChanged"'*|'{"WorkspaceActivated"'*) ;;
+    *) continue ;;
+  esac
+
   active=$("$NIRI" msg --json workspaces | \
     "$JQ" -r --arg out "$OUTPUT" '.[] | select(.output == $out and .is_active) | {name: (.name // ""), idx: .idx}')
 
@@ -20,8 +28,12 @@ OUTPUT="$WAYBAR_OUTPUT_NAME"
     else
       prefix='🖥️'
     fi
-    printf '{"text": "%s %s", "class": "has-name"}\n' "$prefix" "$label"
+    out=$(printf '{"text": "%s %s", "class": "has-name"}' "$prefix" "$label")
   else
-    printf '{"text": "🖥️ Workspace %s", "class": "no-name"}\n' "$idx"
+    out=$(printf '{"text": "🖥️ Workspace %s", "class": "no-name"}' "$idx")
   fi
+
+  [ "$out" = "$last" ] && continue
+  last="$out"
+  printf '%s\n' "$out"
 done
